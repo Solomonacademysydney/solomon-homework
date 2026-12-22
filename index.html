@@ -5958,6 +5958,7 @@ async function _doLoginInner() {
       await prepLoadTeacher();   // [2-B] 개인 배정(sol_prep_v1)을 교사 캐시로 — 실패해도 교사 화면은 뜬다
       renderTeacher();
       checkNewLtResults();
+      bugDotCheck();   // [문제 신고 v2] 교사로 들어올 때 한 번 — 미확인 신고가 있는지 1건만 읽는다
       // [Security 2026-05] 옛 키 정리 (1회만, 플래그로 보장)
       await cleanupLegacyApiKey();
       await cleanupLegacyBackupKeys();
@@ -6008,6 +6009,7 @@ function doLogout() {
   prepEndSessionClient();   // [2-B] 이 기기의 학생 묶음을 푼다(다음 사람을 위해)
   if (window.krReset) window.krReset();   // [2026-11-13] 카톡 카드 미리보기·편집 문장을 지운다
   if (window._krState) window._krState.owner = null;
+  bugReportReset();   // [문제 신고 v2 · 2026-12-22] 신고 기억·빨간 불·목록을 비운다(같은 기기를 다른 사람이 쓸 수 있다)
   // ★ [묶음 3] 구독을 떼고 받기 상태를 비운다 — 늦게 오는 응답이 다음 사람 서랍에 닿지 않게(원칙 7)
   if (window._resetDataState) window._resetDataState();
   // [Auth 2026-05-16] 원장이었다면 익명 Auth로 복귀 (다음 사용자 위해, fire-and-forget)
@@ -6593,6 +6595,7 @@ function renderTeacher() {
       <button class="btn-sm ${teacherTab==='settings'?'btn-navy':'btn-blue'}" onclick="teacherTab='settings';renderTeacher()">⚙️ 설정</button>
       <button class="btn-sm ${teacherTab==='leveltest'?'btn-navy':'btn-blue'}" onclick="teacherTab='leveltest';renderTeacher()">📊 레벨테스트 결과</button>
       <button class="btn-sm ${teacherTab==='kakao'?'btn-navy':'btn-blue'}" onclick="teacherTab='kakao';renderTeacher()">💬 카톡 리포트</button>
+      <button class="btn-sm ${teacherTab==='bugreport'?'btn-navy':'btn-blue'}" onclick="teacherTab='bugreport';_bugList.need=true;renderTeacher()">🚩 문제 신고${bugDotHtml()}</button>
       <!-- [2026-09-19] TS 교사 화면으로 가는 길. 예전엔 표 깊숙이 11px 링크뿐이라 못 찾으셨다.
            ⛔ **새 창**으로 연다 — 같은 창에서 열면 이 화면의 로그인이 흔들린다. -->
       <a href="/ts/" target="_blank" rel="noopener" class="btn-sm"
@@ -6640,6 +6643,11 @@ function renderTeacher() {
     document.getElementById('mainContent').innerHTML = tabBar + '<div id="kakaoReport"></div>';
     if (window.krMount) window.krMount();
     else document.getElementById('kakaoReport').innerHTML = '<div style="padding:30px;color:#b45309;">카톡 리포트 파일을 아직 못 불러왔습니다. 새로고침해 주세요.</div>';
+  } else if (teacherTab === 'bugreport') {
+    // [문제 신고 v2 · 2026-12-22] 탭을 눌러 열 때만 읽는다(once). 다른 까닭으로 다시 그려질 때는 받아 둔 목록을 그린다.
+    document.getElementById('mainContent').innerHTML = tabBar + '<div id="bugReportBox"></div>';
+    if (_bugList.need || !_bugList.rows) bugListLoad();
+    else bugListDraw();
   }
   } catch(e) {
     console.error('renderTeacher error:', e);
@@ -8583,6 +8591,8 @@ function renderStudent() {
               ? '<span style="background:#dcfce7;color:#166534;font-size:12px;font-weight:800;padding:3px 10px;border-radius:20px;">🔢 Calculator Allowed</span>'
               : '<span style="background:#fee2e2;color:#991b1b;font-size:12px;font-weight:800;padding:3px 10px;border-radius:20px;">🚫 No Calculator</span>';
           })()}
+          ${bugReportButton({ kind: 'mr', hwKey: _view.hwKey, setIdx: currentSetIdx, setTitle: set.title,
+                              qPos: qIdx, qNo: qIdx + 1, qid: q.id, qText: q.text }, 'mr')}
         </div>
         <div class="mrq-text">${renderMath(mrqHighlight(q.text))}</div>
         ${q.figure ? `<div class="mrq-fig">${q.figure}</div>` : ''}`;
@@ -8905,10 +8915,12 @@ function renderStudentHome(hw, store, p) {
   const mrN = hasSets ? sthMrNext(sets, states) : null;
   const tsN = hasTS ? sthTSNext(tsSt) : null;
 
+  // [12-22 원장님] Y7 이상(고등부)은 학교 수학이라 「Mathematics」 · Y6 이하·K 는 「Math Reasoning」 그대로
+  const mrName = (currentUser && parseInt(currentUser.year) >= 7) ? 'Mathematics' : 'Math Reasoning';
   // ── Up next ──
   const rows = [];
   if (mrN) {
-    const t = (i) => `Math Reasoning · ${escHtml(sets[i].title || `Set ${i + 1}`)}`;
+    const t = (i) => `${mrName} · ${escHtml(sets[i].title || `Set ${i + 1}`)}`;
     if (mrN.kind === 'ready') {
       const s = states[mrN.idx];
       rows.push(`<div class="sth-next-row"><div class="sth-next-txt"><div class="sth-next-t">${t(mrN.idx)}</div><div class="sth-next-s">Ready to submit</div></div>
@@ -8924,9 +8936,9 @@ function renderStudentHome(hw, store, p) {
       rows.push(`<div class="sth-next-row"><div class="sth-next-txt"><div class="sth-next-t">${t(mrN.idx)}</div><div class="sth-next-s">${s.total} question${s.total === 1 ? '' : 's'}</div></div>
         <button type="button" class="sth-btn sth-btn-gold" onclick="sthGoMr(${mrN.idx})">Start →</button></div>`);
     } else if (mrN.kind === 'done') {
-      rows.push(`<div class="sth-next-row sth-next-done"><div class="sth-next-txt"><div class="sth-next-t">Math Reasoning · All sets done</div></div><span class="sth-ok">${sthIcon(STH_ICON_CHECK, 22)}</span></div>`);
+      rows.push(`<div class="sth-next-row sth-next-done"><div class="sth-next-txt"><div class="sth-next-t">${mrName} · All sets done</div></div><span class="sth-ok">${sthIcon(STH_ICON_CHECK, 22)}</span></div>`);
     } else {
-      rows.push(`<div class="sth-next-row"><div class="sth-next-txt"><div class="sth-next-t">Math Reasoning</div></div>
+      rows.push(`<div class="sth-next-row"><div class="sth-next-txt"><div class="sth-next-t">${mrName}</div></div>
         <button type="button" class="sth-btn sth-btn-gold" onclick="studentView='mr';renderStudent()">Open sets →</button></div>`);
     }
   }
@@ -8955,7 +8967,7 @@ function renderStudentHome(hw, store, p) {
     const pct = Math.round(mrDone / sets.length * 100);
     subj += `<button type="button" class="sth-subj sth-subj-mr" onclick="studentView='mr';renderStudent()">
         <span class="sth-subj-ic">${sthIcon(STH_ICON_BOOK, 26)}</span>
-        <span class="sth-subj-t">Math Reasoning</span>
+        <span class="sth-subj-t">${mrName}</span>
         <span class="sth-subj-s">${mrDone}/${sets.length} sets done</span>
         <span class="sth-bar"><i style="width:${pct}%"></i></span></button>`;
   }
@@ -15718,6 +15730,394 @@ function closeModal() {
   if (ov) ov.style.display = 'none';
 }
 
+// ═══════════════════════════════════════
+//  [문제 신고 v2 · 2026-12-22] 학생이 숙제 문제에서 바로 신고 → 원장이 교사 화면 「🚩 문제 신고」에서 모아 본다
+//  지시서: 바탕화면 문제오류신고_작업지시서_v2.md
+//  · 저장 자리는 sol_v4/bugReports 하나뿐. 쓰기는 bugReportWrite() 한 곳에서만.
+//    ⛔ fbWrite 를 안 쓰는 까닭: fbWrite 는 solomon_hw_v3 안에만 쓴다 — 거기 두면 교사 화면이 자동으로 실시간 구독한다.
+//  · 읽기는 전부 once. ⛔ .on 금지(2026-09 요금 사고).
+//  · 학년(year)은 저장하지 않는다 — 학년 'K' 가 있어 숫자 규칙에 걸린다. studentId 로 찾는다.
+// ═══════════════════════════════════════
+const BUG_REASONS = [
+  ['noQuestion',  'The question is missing',            '질문 없음'],
+  ['textBroken',  'Words are stuck together or broken', '글자 붙음·깨짐'],
+  ['noPicture',   'A picture is missing',               '그림 없음'],
+  ['answerWrong', 'I think the answer is wrong',        '답이 틀린 것 같음'],
+  ['other',       'Something else',                     '기타'],
+];
+const BUG_LIST_MAX = 200;
+let _bugEpoch    = 0;     // 로그아웃마다 1 올린다 — 그 전에 보낸 신고의 늦은 결과를 무시하려고
+let _bugCtxs     = {};    // 화면에 그린 버튼 열쇠 → 문제 정보(창을 열 때 이것을 베낀다)
+let _bugReported = {};    // 신고가 서버에 들어간 문제 열쇠 → true (화면 변수 · 저장하지 않음)
+let _bugPending  = {};    // 보내는 중인 문제 열쇠 → ctx (창을 닫았다 다시 열어도 같은 신고를 잇는다)
+let _bugOpen     = null;  // 지금 떠 있는 신고 창의 ctx
+let _bugDot      = false; // 빨간 불(화면 변수만 · 저장하지 않음)
+let _bugList     = { view: 'open', rows: null, full: false, seq: 0, need: false, err: null };
+
+function bugReportReset() {
+  _bugEpoch++;
+  _bugCtxs = {}; _bugReported = {}; _bugPending = {}; _bugOpen = null;
+  _bugDot = false;
+  _bugList = { view: 'open', rows: null, full: false, seq: 0, need: false, err: null };
+}
+
+function _bugPlain(s, n) {
+  return String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+}
+
+/** 문제 하나의 열쇠 — 학생 · 종류 · 숙제 칸 · 세트(또는 Day) · 문제 위치 */
+function _bugKey(c) {
+  return [c.studentId, c.kind, c.hwKey, c.kind === 'mr' ? 's' + c.setIdx : 'd' + c.day, c.qPos].join('|');
+}
+
+/** 신고 쓰기의 단 하나의 길목. 돌려주는 값 { ok, why }.
+ *  path = '{reportId}'(학생 새 신고) 또는 '{reportId}/status'(원장 확인 완료) 두 꼴만. */
+function bugReportWrite(path, value) {
+  if (window.isPreviewMode) return Promise.resolve({ ok: true, why: 'preview' });
+  const role = currentUser && currentUser.role;
+  if (role === 'student') {
+    const st = prepSessionState();
+    if (st === 'master') return Promise.resolve({ ok: false, why: 'master' });
+    if (st === 'expired' || st === 'none') return Promise.resolve({ ok: false, why: 'login' });
+  } else if (role !== 'teacher') {
+    return Promise.resolve({ ok: false, why: 'role' });
+  }
+  if (!/^[-A-Za-z0-9_]+(\/status)?$/.test(String(path))) return Promise.resolve({ ok: false, why: 'path' });
+  if (!window.firebase || !firebase.database) return Promise.resolve({ ok: false, why: 'denied' });
+  return firebase.database().ref('sol_v4/bugReports/' + path).set(value)
+    .then(() => ({ ok: true, why: 'sent' }))
+    .catch(e => { console.warn('[신고] 서버가 거부:', e && e.message); return { ok: false, why: 'denied' }; });
+}
+
+// ── 학생 화면 ─────────────────────────────
+/** 문제 카드 위 줄 오른쪽 끝의 「Report」 버튼. 학생에게만 보인다(학부모·교사 없음). */
+function bugReportButton(c, look) {
+  try {
+    if (!currentUser || currentUser.role !== 'student' || !c || !c.hwKey) return '';
+    const ctx = Object.assign({}, c, {
+      studentId: currentUser.id,
+      studentName: _bugPlain(currentUser.name || currentUser.id, 60),
+      qText: _bugPlain(c.qText, 200),
+      qid: (c.qid === undefined || c.qid === null || c.qid === '') ? undefined : String(c.qid).slice(0, 60),
+    });
+    const k = _bugKey(ctx);
+    _bugCtxs[k] = ctx;
+    const done = !!_bugReported[k];
+    // [12-22 원장님] 「Report」는 학습 리포트와 헷갈리고 잘 안 보였다 → 「Report a problem」 · 연한 주황 알약
+    //   누르는 범위는 단추(44px)가 맡고, 눈에 보이는 알약은 안쪽 span 이다.
+    return `<button type="button" id="bugBtn" class="bug-btn" data-k="${escHtml(k)}" ${done ? 'disabled' : ''}
+      aria-label="Report a problem with this question" onclick="openBugReport(this.dataset.k)"
+      style="margin-left:auto;background:none;border:none;padding:0;min-width:44px;min-height:44px;display:inline-flex;align-items:center;cursor:${done ? 'default' : 'pointer'};font-family:inherit;">${_bugPill(done)}</button>`;
+  } catch (e) { console.warn('[신고] 버튼 못 그림:', e); return ''; }
+}
+
+function _bugBtnMark(k) {
+  // 지금 화면의 문제가 그 문제일 때만 바꾼다. 다른 문제면 기억만(그 문제로 돌아오면 버튼을 그릴 때 기억을 본다).
+  const b = document.getElementById('bugBtn');
+  if (!b || b.dataset.k !== k) return;
+  b.disabled = true; b.style.cursor = 'default';
+  b.innerHTML = _bugPill(true);
+}
+
+function _bugPill(done) {
+  if (done) return '<span style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:99px;background:#f1f5f9;border:1.5px solid #cbd5e1;color:#64748b;font-size:13px;font-weight:800;white-space:nowrap;">Reported ✓</span>';
+  return '<span style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:99px;background:#fff7ed;border:1.5px solid #fdba74;color:#c2410c;font-size:13px;font-weight:800;white-space:nowrap;">'
+    + '<span aria-hidden="true" style="font-size:14px;line-height:1;">🚩</span>'   // [12-22 원장님] 선 그림 깃발은 글자(F)처럼 보였다
+    + 'Report a problem</span>';
+}
+
+function openBugReport(k) {
+  if (!k || _bugReported[k]) return;
+  let ctx = _bugPending[k];
+  if (!ctx) {
+    const base = _bugCtxs[k];
+    if (!base) return;
+    if (!window.firebase || !firebase.database) return;
+    ctx = Object.assign({}, base, {
+      reportId: firebase.database().ref('sol_v4/bugReports').push().key,   // 창을 열 때 한 번 · 다시 보내도 같은 키
+      epoch: _bugEpoch, reason: null, note: '', sending: false, msg: '',
+    });
+  }
+  _bugOpen = ctx;
+  const opts = BUG_REASONS.map(r => `
+      <label style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1.5px solid #e2e8f0;border-radius:10px;cursor:pointer;font-size:15px;color:#1e293b;min-height:44px;">
+        <input type="radio" name="bugReason" value="${r[0]}" ${ctx.reason === r[0] ? 'checked' : ''} onchange="_bugPick(this.value)" style="width:18px;height:18px;flex-shrink:0;">
+        <span>${r[1]}</span>
+      </label>`).join('');
+  document.getElementById('modalContent').innerHTML = `
+    <div id="bugModal" data-rid="${escHtml(ctx.reportId)}" style="max-width:440px;">
+      <div style="font-size:18px;font-weight:900;color:var(--navy);margin:0 28px 14px 0;">Something wrong with this question?</div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">${opts}</div>
+      <textarea id="bugNote" maxlength="300" rows="3" placeholder="Tell us more (optional)"
+        oninput="if(_bugOpen)_bugOpen.note=this.value"
+        style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:14px;font-family:inherit;resize:vertical;"></textarea>
+      <div id="bugMsg" style="min-height:20px;margin:8px 0;font-size:13px;font-weight:700;color:#b45309;"></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button type="button" onclick="closeModal()" style="min-height:44px;padding:0 18px;border-radius:10px;border:1.5px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;cursor:pointer;font-family:inherit;">Cancel</button>
+        <button type="button" id="bugSend" onclick="sendBugReport()" style="min-height:44px;padding:0 22px;border-radius:10px;border:none;background:var(--navy);color:#fff;font-weight:800;cursor:pointer;font-family:inherit;">Send</button>
+      </div>
+    </div>`;
+  document.getElementById('bugNote').value = ctx.note || '';   // 값은 속성이 아니라 여기서 넣는다(escHtml 없이도 안전)
+  _bugPaint(ctx);
+  document.getElementById('modal').classList.add('open');
+}
+
+function _bugPick(v) {
+  if (!_bugOpen) return;
+  _bugOpen.reason = v;
+  _bugPaint(_bugOpen);
+}
+
+/** 이 ctx 의 창이 떠 있으면 Send·안내를 그 상태로 맞춘다. 다른 창이면 아무것도 안 한다. */
+function _bugPaint(ctx) {
+  const m = document.getElementById('bugModal');
+  const open = document.getElementById('modal').classList.contains('open') || _bugOpen === ctx;
+  if (!m || m.dataset.rid !== ctx.reportId || !open) return;
+  const s = document.getElementById('bugSend');
+  const off = !!(ctx.sending || !ctx.reason || ctx.locked);
+  s.disabled = off;
+  s.style.opacity = off ? '.45' : '1';
+  s.style.cursor = off ? 'default' : 'pointer';
+  s.textContent = ctx.sending ? 'Sending…' : 'Send';
+  document.getElementById('bugMsg').textContent = ctx.msg || '';
+}
+
+function _bugToast(msg) {
+  const t = document.createElement('div');
+  t.textContent = msg;
+  Object.assign(t.style, {
+    position: 'fixed', bottom: '30px', left: '50%', transform: 'translateX(-50%)',
+    background: 'var(--navy)', color: '#fff', padding: '12px 22px', borderRadius: '12px',
+    fontWeight: '700', fontSize: '14px', zIndex: '10000', boxShadow: '0 4px 20px rgba(0,0,0,.3)', maxWidth: '90vw', textAlign: 'center',
+  });
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2000);
+}
+
+function sendBugReport() {
+  const ctx = _bugOpen;
+  if (!ctx || ctx.sending || !ctx.reason || ctx.locked) return;
+  const noteEl = document.getElementById('bugNote');
+  if (noteEl) ctx.note = noteEl.value;
+  const note = String(ctx.note || '').trim().slice(0, 300);
+  const v = {
+    studentId: ctx.studentId, studentName: ctx.studentName, kind: ctx.kind, hwKey: String(ctx.hwKey).slice(0, 120),
+    qPos: ctx.qPos, qNo: ctx.qNo, qText: ctx.qText, reason: ctx.reason,
+    at: firebase.database.ServerValue.TIMESTAMP, status: 'open',
+  };
+  if (ctx.kind === 'mr') { v.setIdx = ctx.setIdx; v.setTitle = _bugPlain(ctx.setTitle, 200); }
+  else v.day = ctx.day;
+  if (ctx.qid !== undefined) v.qid = ctx.qid;
+  if (note) v.note = note;
+  Object.keys(v).forEach(f => { if (v[f] === undefined || v[f] === null || v[f] === '') delete v[f]; });   // undefined 는 Firebase 가 오류를 낸다
+
+  const k = _bugKey(ctx);
+  ctx.sending = true; ctx.msg = '';
+  _bugPending[k] = ctx;
+  _bugPaint(ctx);
+  let answered = false;
+  setTimeout(() => {
+    if (answered || ctx.epoch !== _bugEpoch) return;
+    ctx.msg = "No internet yet. Keep this page open and we'll send it.";   // Send 는 계속 꺼 둔다(겹쳐 보내기 방지)
+    _bugPaint(ctx);
+  }, 8000);
+
+  bugReportWrite(ctx.reportId, v).then(r => {
+    answered = true;
+    // 로그아웃했거나 다른 학생으로 바뀌었으면 늦게 온 결과는 무시한다
+    if (ctx.epoch !== _bugEpoch || !currentUser || currentUser.id !== ctx.studentId) return;
+    if (_bugPending[k] === ctx) delete _bugPending[k];
+    ctx.sending = false;
+    const mine = () => {   // 그 신고의 창이 지금 떠 있는가
+      const m = document.getElementById('bugModal');
+      return !!(m && m.dataset.rid === ctx.reportId && document.getElementById('modal').classList.contains('open'));
+    };
+    if (r.ok && r.why === 'sent') {
+      _bugReported[k] = true;
+      if (mine()) closeModal();
+      if (_bugOpen === ctx) _bugOpen = null;
+      _bugBtnMark(k);
+      _bugToast('Thanks! Your teacher will check it.');
+      return;
+    }
+    if (r.why === 'preview')     { ctx.msg = '미리보기 — 저장하지 않았습니다.'; ctx.locked = true; }
+    else if (r.why === 'master') { ctx.msg = '마스터로 보는 중 — 저장하지 않습니다.'; ctx.locked = true; }
+    else if (r.why === 'login')  { ctx.msg = 'Please log out and log in again, then send your report.'; }
+    else                         { ctx.msg = "Sorry, that didn't send. Please try again."; }
+    if (mine()) _bugPaint(ctx);
+  });
+}
+
+// ── 교사 화면: 빨간 불 ─────────────────────
+function bugDotHtml() {
+  return `<span id="bugDot" aria-label="미확인 신고 있음" style="display:${_bugDot ? 'inline-block' : 'none'};width:9px;height:9px;border-radius:50%;background:#ef4444;margin-left:6px;vertical-align:middle;box-shadow:0 0 0 2px #fff;"></span>`;
+}
+function _setBugDot(on) {
+  _bugDot = !!on;
+  const d = document.getElementById('bugDot');
+  if (d) d.style.display = _bugDot ? 'inline-block' : 'none';   // 불 하나만 바꾼다 — 교사 화면 전체를 다시 그리지 않는다
+}
+/** 미확인 신고가 있는지 1건만 읽는다. 쓰는 때: 교사로 들어올 때 한 번 · 꽉 찬 목록에서 확인 완료한 뒤. */
+function bugDotCheck() {
+  if (!currentUser || currentUser.role !== 'teacher' || !window.firebase || !firebase.database) return;
+  const ep = _bugEpoch;
+  firebase.database().ref('sol_v4/bugReports').orderByChild('status').equalTo('open').limitToFirst(1).once('value')
+    .then(snap => { if (ep === _bugEpoch) _setBugDot(snap.exists()); })
+    .catch(e => { if (ep === _bugEpoch) _setBugDot(false); console.warn('[신고] 빨간 불 확인 실패:', e && e.message); });
+}
+
+// ── 교사 화면: 신고 목록 ───────────────────
+function bugListLoad() {
+  _bugList.need = false;
+  const seq = ++_bugList.seq;
+  const view = _bugList.view;
+  const ep = _bugEpoch;
+  const box = document.getElementById('bugReportBox');
+  if (box) box.innerHTML = '<div style="padding:40px;text-align:center;color:#64748b;">⏳ 신고 불러오는 중...</div>';
+  const ref = firebase.database().ref('sol_v4/bugReports');
+  const q = view === 'open'
+    ? ref.orderByChild('status').equalTo('open').limitToLast(BUG_LIST_MAX)
+    : ref.orderByKey().limitToLast(BUG_LIST_MAX);
+  q.once('value').then(snap => {
+    if (ep !== _bugEpoch || seq !== _bugList.seq) return;   // 더 새로운 읽기가 있었거나 로그아웃
+    const rows = [];
+    snap.forEach(c => { rows.push(Object.assign({ id: c.key }, c.val())); });   // ⛔ 중괄호 필수(push 값을 돌려주면 forEach 가 멈춘다)
+    rows.reverse();   // 최신이 위로
+    _bugList.rows = rows; _bugList.full = rows.length >= BUG_LIST_MAX; _bugList.err = null;
+    if (view === 'open') _setBugDot(rows.length > 0);   // 미확인 목록을 읽었으면 그 결과로 불을 맞춘다(따로 안 읽는다)
+    if (teacherTab === 'bugreport' && _bugList.view === view) bugListDraw();
+  }).catch(e => {
+    if (ep !== _bugEpoch || seq !== _bugList.seq) return;
+    console.warn('[신고] 목록 읽기 실패:', e && e.message);
+    _bugList.rows = []; _bugList.full = false; _bugList.err = String((e && e.message) || e);
+    if (teacherTab === 'bugreport') bugListDraw();
+  });
+}
+
+function bugListToggle() {
+  _bugList.view = _bugList.view === 'open' ? 'all' : 'open';
+  _bugList.rows = null;
+  bugListLoad();
+}
+
+function _bugWhen(at) {
+  if (!at) return '-';
+  try {
+    return new Date(at).toLocaleString('ko-KR', { timeZone: 'Australia/Sydney', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch (e) { return String(at); }
+}
+
+function bugListDraw() {
+  const box = document.getElementById('bugReportBox');
+  if (!box) return;
+  const L = _bugList;
+  const rows = (L.rows || []).filter(r => L.view === 'all' || r.status === 'open');
+  const reasonKo = Object.fromEntries(BUG_REASONS.map(r => [r[0], r[2]]));
+  let h = `<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
+      <div style="font-size:17px;font-weight:900;color:var(--navy);">🚩 문제 신고 — ${L.view === 'open' ? '미확인' : '전체'} ${rows.length}건</div>
+      <button class="btn-sm btn-blue" onclick="bugListLoad()">🔄 새로고침</button>
+      <button class="btn-sm" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;" onclick="bugListToggle()">${L.view === 'open' ? '전체 보기' : '미확인만 보기'}</button>
+      ${L.full ? `<span style="font-size:12px;color:#b45309;font-weight:700;">최근 ${BUG_LIST_MAX}건만 보입니다</span>` : ''}
+    </div>`;
+  if (L.err) h += `<div style="padding:14px;background:#fef2f2;color:#991b1b;border-radius:10px;margin-bottom:12px;font-size:13px;">신고를 읽지 못했습니다: ${escHtml(L.err)}</div>`;
+  if (!rows.length) {   // 비었거나 못 읽었으면 빈 표 머리를 그리지 않는다
+    if (!L.err) h += `<div style="padding:40px;text-align:center;color:#64748b;">${L.view === 'open' ? '미확인 신고가 없습니다.' : '신고가 없습니다.'}</div>`;
+    box.innerHTML = h; return;
+  }
+  h += `<div style="overflow-x:auto;"><table class="results-table" style="font-size:13px;"><thead><tr>
+      <th>날짜</th><th>학생</th><th>종류</th><th>주차(숙제 칸)</th><th>세트/Day</th><th>번호</th><th>사유</th><th>메모</th><th>상태</th><th></th>
+    </tr></thead><tbody>`;
+  rows.forEach(r => {
+    const where = r.kind === 'mr'
+      ? `Set ${(+r.setIdx || 0) + 1}${r.setTitle ? ' · ' + escHtml(r.setTitle) : ''}`
+      : `Day ${escHtml(String(r.day == null ? '-' : r.day))}`;
+    const done = r.status !== 'open';
+    h += `<tr style="${done ? 'opacity:.6;' : ''}">
+      <td style="white-space:nowrap;">${escHtml(_bugWhen(r.at))}</td>
+      <td>${escHtml(r.studentName || '')}<div style="font-size:11px;color:#94a3b8;">${escHtml(r.studentId || '')}</div></td>
+      <td>${r.kind === 'ts' ? 'TS' : 'MR'}</td>
+      <td style="font-size:12px;">${escHtml(r.hwKey || '')}</td>
+      <td>${where}</td>
+      <td>${escHtml(String(r.qNo == null ? '-' : r.qNo))}</td>
+      <td style="white-space:nowrap;">${escHtml(reasonKo[r.reason] || r.reason || '')}</td>
+      <td style="max-width:240px;white-space:pre-wrap;word-break:break-word;">${escHtml(r.note || '')}</td>
+      <td style="white-space:nowrap;">${done ? '✅ 확인' : '🔴 미확인'}</td>
+      <td style="white-space:nowrap;">
+        <button class="btn-sm btn-blue" onclick="bugOpenQuestion('${escHtml(r.id)}')">문제 열기</button>
+        ${done ? '' : `<button class="btn-sm btn-navy" onclick="bugMarkDone('${escHtml(r.id)}', this)">확인 완료</button>`}
+      </td>
+    </tr>
+    <tr style="${done ? 'opacity:.6;' : ''}"><td></td><td colspan="9" style="font-size:11px;color:#64748b;padding-top:0;">${escHtml(r.qText || '')}</td></tr>`;
+  });
+  h += `</tbody></table></div>`;
+  box.innerHTML = h;
+}
+
+function bugMarkDone(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+  const ep = _bugEpoch;
+  bugReportWrite(id + '/status', 'done').then(r => {
+    if (ep !== _bugEpoch) return;
+    if (!r.ok || r.why !== 'sent') {
+      if (btn) { btn.disabled = false; btn.textContent = '확인 완료'; }
+      showBackupToast('⚠️ 확인 완료를 저장하지 못했습니다' + (r.why === 'preview' ? ' (미리보기)' : '') + '. 다시 눌러 주세요.');
+      return;
+    }
+    const L = _bugList;
+    const rows = L.rows || [];
+    const row = rows.find(x => x.id === id);
+    if (L.view === 'open') L.rows = rows.filter(x => x.id !== id);   // 성공한 뒤에만 목록에서 뺀다
+    else if (row) row.status = 'done';
+    // 불 맞추기: 받아 둔 목록이 꽉 차지 않았으면 그 안의 미확인 수로 · 꽉 찼으면 밖에 더 있을 수 있어 1건 확인 읽기
+    if (!L.full) _setBugDot((L.rows || []).some(x => x.status === 'open'));
+    else bugDotCheck();
+    if (teacherTab === 'bugreport') bugListDraw();
+  });
+}
+
+/** 신고한 그 문제 하나만 읽어 작은 창에 보여 준다. 주차(currentPeriod)는 바꾸지 않는다. */
+function bugOpenQuestion(id) {
+  const r = (_bugList.rows || []).find(x => x.id === id);
+  if (!r || !r.hwKey || r.qPos == null) return;
+  const path = r.kind === 'mr'
+    ? `homeworkSets/${r.hwKey}/sets/${r.setIdx}/questions/${r.qPos}`
+    : `homeworkSets/${r.hwKey}/ts/questions/${r.qPos}`;
+  const mc = document.getElementById('modalContent');
+  const tag = 'q' + id + '_' + Date.now();   // 늦게 온 답이 그 사이 다른 창을 덮지 않게
+  mc.innerHTML = '<div data-bugq="' + tag + '" style="padding:30px;text-align:center;color:#64748b;">⏳ 문제 불러오는 중...</div>';
+  const still = () => !!mc.querySelector('[data-bugq="' + tag + '"]') && document.getElementById('modal').classList.contains('open');
+  document.getElementById('modal').classList.add('open');
+  const ep = _bugEpoch;
+  firebase.database().ref('solomon_hw_v3/' + path).once('value').then(snap => {
+    if (ep !== _bugEpoch || !still()) return;
+    const q = snap.val();
+    const head = `<div style="font-size:16px;font-weight:900;color:var(--navy);margin:0 28px 10px 0;">${r.kind === 'ts' ? 'TS' : 'MR'} · ${escHtml(r.hwKey)} · ${r.kind === 'mr' ? 'Set ' + ((+r.setIdx || 0) + 1) : 'Day ' + escHtml(String(r.day))} · ${escHtml(String(r.qNo))}번</div>`;
+    const then = `<div style="margin-top:10px;padding:10px;background:#f8fafc;border-radius:8px;font-size:12px;color:#475569;"><b>신고 당시 글</b><br>${escHtml(r.qText || '')}</div>`;
+    if (!q) {
+      mc.innerHTML = head + '<div style="padding:12px;background:#fef3c7;border-radius:8px;color:#92400e;font-weight:700;">그 자리에 지금 문제가 없습니다.</div>' + then;
+      return;
+    }
+    const changed = _bugPlain(q.text, 200) !== (r.qText || '');
+    let opts = '';
+    const L = ['A', 'B', 'C', 'D', 'E'];
+    if (Array.isArray(q.options)) opts = q.options.map((t, i) => `<div style="padding:4px 0;"><b>${L[i]}.</b> ${renderMath(String(t))}</div>`).join('');
+    else if (q.options && typeof q.options === 'object') opts = L.filter(l => q.options[l]).map(l => `<div style="padding:4px 0;"><b>${l}.</b> ${renderMath(String(q.options[l]))}</div>`).join('');
+    const ans = r.kind === 'ts' && typeof _tsAnsLetter === 'function' ? (_tsAnsLetter(q) || q.answer) : q.answer;
+    mc.innerHTML = head
+      + (changed ? '<div style="padding:10px;background:#fef3c7;border-radius:8px;color:#92400e;font-weight:700;margin-bottom:10px;">신고 뒤에 문제가 바뀌었거나 옮겨졌습니다</div>' : '')
+      + `<div style="max-height:60vh;overflow:auto;">
+          <div style="font-size:15px;line-height:1.8;color:#1e293b;">${renderMath(r.kind === 'ts' && typeof _formatTSQuestion === 'function' ? _formatTSQuestion(q.text || '') : String(q.text || ''))}</div>
+          ${q.figure ? `<div class="qc-figure" style="margin:10px 0;">${q.figure}</div>` : ''}
+          ${opts ? `<div style="margin-top:10px;">${opts}</div>` : ''}
+          <div style="margin-top:10px;font-weight:800;color:#166534;">정답: ${escHtml(String(ans == null ? '-' : ans))}</div>
+        </div>`
+      + (changed ? then : '');
+  }).catch(e => {
+    if (!still()) return;
+    mc.innerHTML = '<div style="padding:12px;color:#991b1b;">문제를 읽지 못했습니다: ' + escHtml(String((e && e.message) || e)) + '</div>';
+  });
+}
+
 // ── ESC 키로 모달/오버레이 강제 닫기 ──
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {
@@ -16414,11 +16814,13 @@ const V4_REF_PATH = 'sol_v4';
 //   수동 다운로드는 sol_v4 를 **전부** 받는다.
 // [R-0 · 2026-09-19] `ops` 를 더했다 — 승인·잠금·불변 배정·교사 리포트가 여기 산다.
 //   이것이 빠지면 백업을 되살려도 「누가 무엇을 승인했나」가 돌아오지 않는다.
-const V4_AUTOBACKUP_BRANCHES = ['assign', 'work', 'ops'];
+// [문제 신고 v2 · 2026-12-22] bugReports 를 더했다. ⛔ 규칙을 먼저 배포할 것 — 규칙 없이 이 가지를 읽으면
+//   거부되고, _v4ForBackup 은 하나라도 실패하면 null 이라 sol_v4 백업 전체가 빠진다.
+const V4_AUTOBACKUP_BRANCHES = ['assign', 'work', 'ops', 'bugReports'];
 //   ⛔ **뿌리를 통째로 읽으면 안 된다** — 규칙이 sol_v4 자체에 .read:false 를 걸어 두었다
 //   (아이 브라우저가 새 길을 통째로 받는 것을 막으려고 일부러 그렇게 했다 · D-2).
 //   그래서 「전부」도 뿌리 한 번이 아니라 **가지를 하나씩** 읽는다.
-const V4_ALL_BRANCHES = ['bank', 'fig', 'assign', 'work', 'ops'];
+const V4_ALL_BRANCHES = ['bank', 'fig', 'assign', 'work', 'ops', 'bugReports'];
 
 // branches 를 안 주면 sol_v4 전부(가지별로). 실패하면 null(= 담지 못함).
 async function _v4ForBackup(branches) {
@@ -18378,8 +18780,10 @@ function renderTSDay() {
     <div style="background:rgba(255,255,255,.1);border-radius:99px;height:6px;margin-bottom:20px;overflow:hidden;">
       <div style="background:linear-gradient(90deg,#818cf8,#6366f1);height:100%;border-radius:99px;width:${pct}%;transition:width .3s;"></div>
     </div>
-    <div style="margin-bottom:12px;">
+    <div style="margin-bottom:12px;display:flex;align-items:center;gap:8px;">
       <span style="background:rgba(139,92,246,.3);color:#c4b5fd;font-size:11px;font-weight:800;padding:4px 12px;border-radius:99px;">${q.type || 'Thinking Skills'}</span>
+      ${bugReportButton({ kind: 'ts', hwKey: hwLookupKey(store, currentUser.year, currentUser.country || 'AU', p, currentUser.group),
+                          day: currentTSDay, qPos: startIdx + tsQIdx, qNo: tsQIdx + 1, qid: q.id, qText: q.text }, 'ts')}
     </div>
     <div style="background:#fef9e7;border-radius:18px;padding:28px 24px;border:1px solid rgba(251,191,36,.4);margin-bottom:16px;">
       <div style="font-size:17px;font-weight:400;color:#1e1b4b;line-height:1.9;letter-spacing:0.01em;">${renderMath(_formatTSQuestion(q.text))}</div>
