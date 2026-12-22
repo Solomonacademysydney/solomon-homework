@@ -65,12 +65,15 @@ const TS_AREAS = {
 const MATH_STRANDS = {
   NUM: '수와 계산', NO: '수와 연산', NT: '수의 성질', FRRATIO: '분수와 비', FR: '분수', DEC: '소수',
   ALG: '규칙과 식', PAT: '규칙 찾기', GEO: '도형', MEAS: '측정', ME: '측정', TIME: '시간',
-  STATS: '평균과 통계', DATA: '자료와 그래프', PROB: '확률', COMB: '경우의 수', LOGIC: '논리', LG: '논리'
+  STATS: '평균과 통계', DATA: '자료와 그래프', PROB: '확률', COMB: '경우의 수', LOGIC: '논리', LG: '논리',
+  // [2026-12-22] 실제 숙제에 쓰이는데 빠져 있던 갈래 — 없으면 그 문항의 오답이 「다시 볼 점」에서 사라진다
+  PYTH: '피타고라스 정리', PYTH3D: '피타고라스 정리', TRIG: '삼각비', VOL: '측정', MEA: '측정',
+  GEOM: '도형', FRAC: '분수', STAT: '평균과 통계', RATIO: '비', MUL: '곱셈', DIV: '나눗셈'
 };
 function mathUnitOf(q, setUnit) {
   const t = String((q && q.taxonomy_id) || '');
   if (t) {
-    const m = /^MR\.Y\d+\.([A-Z]+)\./.exec(t);
+    const m = /^MR\.Y?\d+\.([A-Z0-9]+)\./.exec(t);   // 「MR.9.ALG…」처럼 Y 없는 표기도 있다
     if (m && MATH_STRANDS[m[1]]) return MATH_STRANDS[m[1]];
     return null;                    // 분류는 있는데 이름을 모른다 → 「분류 없는 문항」
   }
@@ -160,8 +163,15 @@ function computeMath(hw, subs, stale, normAns) {
   }
   const worst = units.filter(u => u.total - u.correct > 0)
                      .sort((a, b) => (b.total - b.correct) - (a.total - a.correct) || (a.correct / a.total) - (b.correct / b.total))[0];
-  if (worst) out.review = `${worst.name}에서 오답이 ${worst.total - worst.correct}문항 있습니다.`;
-  else out.review = out.total > 0 ? '이번 주 숙제에서 틀린 문항이 없습니다.' : '숙제를 마친 뒤 다시 확인합니다.';
+  // [2026-12-22] 오답 수는 **전체 오답**이 기준이다. 예전엔 이름 아는 단원만 보고 「틀린 문항이 없습니다」라고 했다
+  const wrong = out.total - out.correct;
+  const wWrong = worst ? worst.total - worst.correct : 0;
+  const uWrong = out.unclassified.total - out.unclassified.correct;
+  if (!(out.total > 0)) out.review = '숙제를 마친 뒤 다시 확인합니다.';
+  else if (wrong === 0) out.review = '이번 주 숙제에서 틀린 문항이 없습니다.';
+  else if (wWrong === wrong) out.review = `${worst.name}에서 오답이 ${wrong}문항 있습니다.`;
+  else if (wWrong > uWrong) out.review = `오답 ${wrong}문항 중 ${worst.name}에서 틀린 문항이 ${wWrong}문항입니다.`;
+  else out.review = `이번 주 숙제에서 오답이 ${wrong}문항 있습니다.`;   // 이름 모르는 문항의 오답이 더 많다 → 단원을 짚지 않는다
   // 검산: 단원 합계 + 분류 없음 = 전체
   const sumWrong = units.reduce((n, u) => n + u.total - u.correct, 0) + (out.unclassified.total - out.unclassified.correct);
   out.check = { wrongByUnits: sumWrong, wrong: out.total - out.correct, ok: sumWrong === out.total - out.correct };

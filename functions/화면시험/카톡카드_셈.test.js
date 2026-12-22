@@ -67,12 +67,19 @@ console.log('\n── 잘한 점 · 다시 볼 점 (그 주 답안에서 · 칭�
   const m = KR.compute({ student: ST, hw, subs: { 0: { submitted: true, answers: ans } }, stale: {}, normAns });
   재기('75% 넘는 단원 없음 → 중립 칭찬', m.math.praise, '이번 주 숙제를 끝까지 풀었습니다.');
   재기('「거의 실수 없이」 안 나옴', /거의 실수 없이/.test(m.math.praise), false);
-  재기('다시 볼 점 = 오답 최다 단원', m.math.review, '수와 계산에서 오답이 4문항 있습니다.');
+  재기('이름 모르는 문항 오답이 같거나 많으면 전체 오답 수만', m.math.review, '이번 주 숙제에서 오답이 11문항 있습니다.');
   재기('단원 오답 + 분류 없음 오답 = 실제 오답', [m.math.check.wrongByUnits, m.math.check.wrong, m.math.check.ok], [11, 11, true]);
   재기('분류 없는 문항 알림', m.warn.some(w => w.includes('분류 없는 문항 4개')), true);
   const ans2 = {}; for (let i = 0; i < 20; i++) ans2['q' + i] = i < 10 ? 'A' : 'B';
   const mm = KR.compute({ student: ST, hw, subs: { 0: { submitted: true, answers: ans2 } }, stale: {}, normAns });
   재기('100% 단원 → 거의 실수 없이', mm.math.praise, '수와 계산은 거의 실수 없이 정확합니다.');
+  // [2026-12-22] 「다시 볼 점」의 오답 수 = 실제 오답
+  const 한세트 = (tx, right) => KR.compute({ student: ST, hw: { sets: [mset('Set 1 (A · Set 1)', 20, tx)] }, subs: { 0: msub(20, right) }, stale: {}, normAns }).math;
+  재기('피타고라스(PYTH) 오답이 보인다', 한세트(i => 'MR.Y8.PYTH.TRIAD.X' + i, 3).review, '피타고라스 정리에서 오답이 17문항 있습니다.');
+  재기('Y 없는 표기(MR.9.ALG)도 읽는다', 한세트(i => 'MR.9.ALG.NLIN.X' + i, 15).review, '규칙과 식에서 오답이 5문항 있습니다.');
+  재기('모르는 갈래뿐이어도 「틀린 문항이 없습니다」라고 하지 않는다', 한세트(i => 'MR.Y8.ZZZ.X' + i, 15).review, '이번 주 숙제에서 오답이 5문항 있습니다.');
+  재기('여러 단원 → 전체 오답 수와 최다 단원', 한세트(i => i < 18 ? 'MR.Y8.PYTH.HYP.X' + i : 'MR.Y8.MEAS.VOL.X' + i, 15).review, '오답 5문항 중 피타고라스 정리에서 틀린 문항이 3문항입니다.');
+  재기('다 맞으면 틀린 문항 없음', 한세트(i => 'MR.Y8.ZZZ.X' + i, 20).review, '이번 주 숙제에서 틀린 문항이 없습니다.');
   // 분류 없는 세트 → 세트 제목 단원
   const mn = KR.compute({ student: ST, hw: { sets: [mset('Set 1 (Selective Prep · Data and Graphs II · Set 1)', 20)] }, subs: { 0: msub(20, 16) }, stale: {}, normAns });
   재기('분류 없는 세트는 제목 단원(80%)', mn.math.praise, 'Data and Graphs II를 잘 풀었습니다.');
